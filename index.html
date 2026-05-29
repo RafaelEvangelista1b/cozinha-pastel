@@ -318,6 +318,27 @@
         const URL_PRODUTOS = `${API_URL}/produtos`;
         const URL_CATEGORIAS = `${API_URL}/categorias`;
 
+        // FIX: Normaliza produto para lidar com backends que retornam categoria_id (snake_case) ou categoriaId (camelCase)
+        function normalizarProduto(p) {
+            return {
+                ...p,
+                categoriaId: p.categoriaId ?? p.categoria_id ?? p.categoria ?? null,
+                preco: parseFloat(p.preco) || 0,
+                nome: p.nome || '',
+                descricao: p.descricao || '',
+                imagem: p.imagem || ''
+            };
+        }
+
+        // FIX: Normaliza categoria para garantir campos corretos
+        function normalizarCategoria(c) {
+            return {
+                ...c,
+                id: c.id,
+                nome: c.nome || ''
+            };
+        }
+
         // Controle de Abas
         let activeTab = 'pedidos';
 
@@ -380,7 +401,7 @@
                 statusConexao.innerHTML = '<span class="w-3 h-3 bg-yellow-500 rounded-full animate-pulse"></span> Atualizando...';
                 statusConexao.className = 'flex items-center gap-2 text-sm font-bold text-yellow-600';
 
-                const resposta = await fetch(URL_PEDIDOS);
+                const resposta = await fetch(URL_PEDIDOS, { mode: 'cors' });
 
                 if (!resposta.ok) throw new Error('Erro ao buscar pedidos');
 
@@ -584,9 +605,11 @@
         // Carregar categorias da API para popular o select
         async function carregarCategorias() {
             try {
-                const res = await fetch(URL_CATEGORIAS);
+                const res = await fetch(URL_CATEGORIAS, { mode: 'cors' });
                 if (!res.ok) throw new Error("Erro ao buscar categorias");
-                categoriasData = await res.json();
+                const raw = await res.json();
+                // FIX: normaliza array de categorias
+                categoriasData = Array.isArray(raw) ? raw.map(normalizarCategoria) : [];
                 
                 // Popular dropdown no formulário de produtos
                 const select = document.getElementById('prod-categoria');
@@ -621,9 +644,11 @@
                     await carregarCategorias();
                 }
 
-                const res = await fetch(URL_PRODUTOS);
+                const res = await fetch(URL_PRODUTOS, { mode: 'cors' });
                 if (!res.ok) throw new Error("Erro ao buscar produtos");
-                produtosData = await res.json();
+                const raw = await res.json();
+                // FIX: normaliza array de produtos para garantir campos corretos (categoriaId vs categoria_id)
+                produtosData = Array.isArray(raw) ? raw.map(normalizarProduto) : [];
                 
                 renderizarProdutosCozinha(produtosData);
 
@@ -725,9 +750,12 @@
                 if (prod) {
                     document.getElementById('prod-id').value = prod.id;
                     document.getElementById('prod-nome').value = prod.nome;
-                    document.getElementById('prod-categoria').value = prod.categoriaId;
+                    // FIX: usa categoriaId normalizado (já tratado na normalização)
+                    const catId = prod.categoriaId ?? prod.categoria_id ?? '';
+                    document.getElementById('prod-categoria').value = catId;
                     document.getElementById('prod-preco').value = prod.preco;
                     document.getElementById('prod-desc').value = prod.descricao || '';
+                    // FIX: imagem fica vazia se não tiver (não preenche 'logo.png')
                     document.getElementById('prod-imagem').value = prod.imagem || '';
                 }
             } else {
@@ -752,24 +780,40 @@
             event.preventDefault();
 
             const id = document.getElementById('prod-id').value;
-            const nome = document.getElementById('prod-nome').value;
-            const categoriaId = parseInt(document.getElementById('prod-categoria').value);
+            const nome = document.getElementById('prod-nome').value.trim();
+            // FIX: parseInt pode retornar NaN se o select não tiver valor válido
+            const categoriaIdRaw = document.getElementById('prod-categoria').value;
+            const categoriaId = categoriaIdRaw ? parseInt(categoriaIdRaw) : null;
             const preco = parseFloat(document.getElementById('prod-preco').value);
-            const imagem = document.getElementById('prod-imagem').value || 'logo.png';
-            const descricao = document.getElementById('prod-desc').value;
+            // FIX: imagem vazia fica vazia, não força 'logo.png' no payload
+            const imagem = document.getElementById('prod-imagem').value.trim() || null;
+            const descricao = document.getElementById('prod-desc').value.trim();
 
-            if (!nome || !categoriaId || isNaN(preco)) {
-                alert("Por favor, preencha todos os campos obrigatórios (*)");
+            // FIX: validação mais clara - categoriaId deve ser um número válido
+            if (!nome) {
+                alert("Por favor, preencha o nome do produto.");
+                return;
+            }
+            if (!categoriaId || isNaN(categoriaId)) {
+                alert("Por favor, selecione uma categoria.");
+                return;
+            }
+            if (isNaN(preco) || preco < 0) {
+                alert("Por favor, informe um preço válido.");
                 return;
             }
 
+            // FIX: envia tanto categoriaId (camelCase) quanto categoria_id (snake_case)
+            // para compatibilidade com diferentes versões do backend
             const payload = {
                 nome,
                 categoriaId,
+                categoria_id: categoriaId,
                 preco,
-                imagem,
                 descricao
             };
+            // FIX: só inclui imagem se tiver valor
+            if (imagem) payload.imagem = imagem;
 
             const btnSalvar = document.getElementById('btn-salvar-produto');
             const originalText = btnSalvar.innerText;
@@ -783,6 +827,7 @@
             try {
                 const response = await fetch(url, {
                     method: method,
+                    mode: 'cors',
                     headers: {
                         'Content-Type': 'application/json'
                     },
@@ -791,7 +836,7 @@
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.error || `Erro ao ${isEdit ? 'atualizar' : 'salvar'} produto`);
+                    throw new Error(errData.error || errData.message || `Erro HTTP ${response.status} ao ${isEdit ? 'atualizar' : 'salvar'} produto`);
                 }
 
                 alert(`Produto ${isEdit ? 'atualizado' : 'cadastrado'} com sucesso!`);
@@ -838,12 +883,13 @@
 
             try {
                 const response = await fetch(`${URL_PRODUTOS}/${productToDeleteId}`, {
-                    method: 'DELETE'
+                    method: 'DELETE',
+                    mode: 'cors'
                 });
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.error || "Erro ao excluir produto");
+                    throw new Error(errData.error || errData.message || `Erro HTTP ${response.status} ao excluir produto`);
                 }
 
                 alert("Produto excluído com sucesso!");
@@ -873,9 +919,11 @@
 
                 container.innerHTML = '<p class="text-muted col-span-full text-center py-10 animate-pulse">Carregando categorias...</p>';
 
-                const res = await fetch(URL_CATEGORIAS);
+                const res = await fetch(URL_CATEGORIAS, { mode: 'cors' });
                 if (!res.ok) throw new Error("Erro ao buscar categorias");
-                categoriasData = await res.json();
+                const raw = await res.json();
+                // FIX: normaliza array de categorias
+                categoriasData = Array.isArray(raw) ? raw.map(normalizarCategoria) : [];
 
                 renderizarCategoriasCozinha(categoriasData);
 
@@ -1005,6 +1053,7 @@
             try {
                 const response = await fetch(url, {
                     method: method,
+                    mode: 'cors',
                     headers: {
                         'Content-Type': 'application/json'
                     },
@@ -1013,7 +1062,7 @@
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.error || `Erro ao ${isEdit ? 'atualizar' : 'salvar'} categoria`);
+                    throw new Error(errData.error || errData.message || `Erro HTTP ${response.status} ao ${isEdit ? 'atualizar' : 'salvar'} categoria`);
                 }
 
                 alert(`Categoria ${isEdit ? 'atualizada' : 'cadastrada'} com sucesso!`);
@@ -1060,12 +1109,13 @@
 
             try {
                 const response = await fetch(`${URL_CATEGORIAS}/${categoryToDeleteId}`, {
-                    method: 'DELETE'
+                    method: 'DELETE',
+                    mode: 'cors'
                 });
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.error || "Erro ao excluir categoria");
+                    throw new Error(errData.error || errData.message || `Erro HTTP ${response.status} ao excluir categoria`);
                 }
 
                 alert("Categoria excluída com sucesso!");
