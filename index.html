@@ -318,11 +318,12 @@
         const URL_PRODUTOS = `${API_URL}/produtos`;
         const URL_CATEGORIAS = `${API_URL}/categorias`;
 
-        // FIX: Normaliza produto para lidar com backends que retornam categoria_id (snake_case) ou categoriaId (camelCase)
+        // Normaliza produto: Supabase retorna categoria_id (snake_case),
+        // mas o código usa categoriaId internamente para o select e mapeamento.
         function normalizarProduto(p) {
             return {
                 ...p,
-                categoriaId: p.categoriaId ?? p.categoria_id ?? p.categoria ?? null,
+                categoriaId: p.categoria_id ?? p.categoriaId ?? null,
                 preco: parseFloat(p.preco) || 0,
                 nome: p.nome || '',
                 descricao: p.descricao || '',
@@ -750,8 +751,8 @@
                 if (prod) {
                     document.getElementById('prod-id').value = prod.id;
                     document.getElementById('prod-nome').value = prod.nome;
-                    // FIX: usa categoriaId normalizado (já tratado na normalização)
-                    const catId = prod.categoriaId ?? prod.categoria_id ?? '';
+                    // categoriaId já foi normalizado por normalizarProduto() no carregamento
+                    const catId = prod.categoriaId ?? '';
                     document.getElementById('prod-categoria').value = catId;
                     document.getElementById('prod-preco').value = prod.preco;
                     document.getElementById('prod-desc').value = prod.descricao || '';
@@ -803,16 +804,14 @@
                 return;
             }
 
-            // FIX: envia tanto categoriaId (camelCase) quanto categoria_id (snake_case)
-            // para compatibilidade com diferentes versões do backend
+            // BACKEND usa Supabase com coluna categoria_id (snake_case).
+            // Mandar categoriaId (camelCase) junto causava erro 500 de coluna inexistente.
             const payload = {
                 nome,
-                categoriaId,
                 categoria_id: categoriaId,
                 preco,
-                descricao
+                descricao: descricao || ''
             };
-            // FIX: só inclui imagem se tiver valor
             if (imagem) payload.imagem = imagem;
 
             const btnSalvar = document.getElementById('btn-salvar-produto');
@@ -836,7 +835,8 @@
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.error || errData.message || `Erro HTTP ${response.status} ao ${isEdit ? 'atualizar' : 'salvar'} produto`);
+                    // Backend retorna { sucesso, mensagem, detalhe } no errorHandler
+                    throw new Error(errData.detalhe || errData.mensagem || errData.error || errData.message || `Erro HTTP ${response.status} ao ${isEdit ? 'atualizar' : 'salvar'} produto`);
                 }
 
                 alert(`Produto ${isEdit ? 'atualizado' : 'cadastrado'} com sucesso!`);
@@ -889,7 +889,7 @@
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.error || errData.message || `Erro HTTP ${response.status} ao excluir produto`);
+                    throw new Error(errData.detalhe || errData.mensagem || errData.error || errData.message || `Erro HTTP ${response.status} ao excluir produto`);
                 }
 
                 alert("Produto excluído com sucesso!");
@@ -1062,7 +1062,7 @@
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.error || errData.message || `Erro HTTP ${response.status} ao ${isEdit ? 'atualizar' : 'salvar'} categoria`);
+                    throw new Error(errData.detalhe || errData.mensagem || errData.error || errData.message || `Erro HTTP ${response.status} ao ${isEdit ? 'atualizar' : 'salvar'} categoria`);
                 }
 
                 alert(`Categoria ${isEdit ? 'atualizada' : 'cadastrada'} com sucesso!`);
@@ -1115,7 +1115,7 @@
 
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.error || errData.message || `Erro HTTP ${response.status} ao excluir categoria`);
+                    throw new Error(errData.detalhe || errData.mensagem || errData.error || errData.message || `Erro HTTP ${response.status} ao excluir categoria`);
                 }
 
                 alert("Categoria excluída com sucesso!");
